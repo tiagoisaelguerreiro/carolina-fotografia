@@ -395,6 +395,16 @@ let px = 0,
   previous = -1,
   visible = true;
 const clamp = (t) => Math.max(0, Math.min(1, t));
+// Writing a style that has not changed still costs a style recalculation on every scroll frame.
+const written = new WeakMap();
+function put(el, prop, value) {
+  let cache = written.get(el);
+  if (!cache) written.set(el, (cache = {}));
+  if (cache[prop] === value) return;
+  cache[prop] = value;
+  if (prop.startsWith('--')) el.style.setProperty(prop, value);
+  else el.style[prop] = value;
+}
 function smooth(a, b, v) {
   const n = clamp((v - a) / (b - a));
   return n * n * (3 - 2 * n);
@@ -403,16 +413,16 @@ function displayFrame(id) {
   const target = Math.max(0, Math.min(72, Math.round(id)));
   let index = target;
   for (let d = 0; d < 73; d++) {
-    if (reels[target - d]?.naturalWidth) {
+    if (reels[target - d]?.ready) {
       index = target - d;
       break;
     }
-    if (reels[target + d]?.naturalWidth) {
+    if (reels[target + d]?.ready) {
       index = target + d;
       break;
     }
   }
-  if (lastFrame === index || !reels[index]?.naturalWidth) return;
+  if (lastFrame === index || !reels[index]?.ready) return;
   ctx.clearRect(0, 0, 960, 800);
   ctx.drawImage(reels[index], 0, 0);
   lastFrame = index;
@@ -449,26 +459,28 @@ function animateCover(now) {
   if (previous !== p) {
     cover.classList.toggle('travelling', flying);
     cover.classList.toggle('past', gone);
-    cover.style.opacity = 1 - reveal;
+    put(cover, 'opacity', 1 - reveal + '');
     const unfold = p > 0.6 && p < 1 ? 1 - smooth(0.79, 0.995, p) : 0;
-    film.style.translate = unfold * 24 + 'vw 0';
-    cover.style.pointerEvents = p >= 0.94 ? 'none' : '';
-    cover.inert = p >= 0.94;
-    const spread = smooth(0.02, 0.36, p);
-    finder.style.opacity = smooth(0.18, 0.37, p) * (1 - smooth(0.59, 0.73, p)) * 0.74;
-    finder.style.scale = 1.15 - 0.15 * focus;
-    skip.style.opacity = smooth(0.17, 0.33, p) * (1 - smooth(0.56, 0.71, p));
-    skip.style.visibility = p > 0.19 && p < 0.69 ? 'visible' : 'hidden';
-    for (const [i, el] of layers.entries()) {
-      el.style.opacity = 1 - smooth(0.01, 0.26, p);
-      el.style.transform =
-        'translateY(' + spread * (i === 0 ? 36 : 78) + 'px) scale(' + (1 - 0.16 * spread) + ')';
+    put(film, 'translate', unfold * 24 + 'vw 0');
+    const blocked = p >= 0.94;
+    if (cover.inert !== blocked) {
+      cover.style.pointerEvents = blocked ? 'none' : '';
+      cover.inert = blocked;
     }
-    flare.style.opacity = 1 - smooth(0, 0.15, p);
+    const spread = smooth(0.02, 0.36, p);
+    put(finder, 'opacity', smooth(0.18, 0.37, p) * (1 - smooth(0.59, 0.73, p)) * 0.74 + '');
+    put(finder, 'scale', 1.15 - 0.15 * focus + '');
+    put(skip, 'opacity', smooth(0.17, 0.33, p) * (1 - smooth(0.56, 0.71, p)) + '');
+    put(skip, 'visibility', p > 0.19 && p < 0.69 ? 'visible' : 'hidden');
+    for (const [i, el] of layers.entries()) {
+      put(el, 'opacity', 1 - smooth(0.01, 0.26, p) + '');
+      put(el, 'transform', 'translateY(' + spread * (i === 0 ? 36 : 78) + 'px) scale(' + (1 - 0.16 * spread) + ')');
+    }
+    put(flare, 'opacity', 1 - smooth(0, 0.15, p) + '');
     places.forEach(({ el }, i) => {
-      el.style.opacity = 1 - smooth(0.12, 0.37, p);
-      el.style.translate = (i % 2 ? 1 : -1) * spread * 37 + 'vw ' + (i < 2 ? -1 : 1) * spread * 29 + 'vh';
-      el.style.rotate = (i % 2 ? 1 : -1) * spread * 35 + 'deg';
+      put(el, 'opacity', 1 - smooth(0.12, 0.37, p) + '');
+      put(el, 'translate', (i % 2 ? 1 : -1) * spread * 37 + 'vw ' + (i < 2 ? -1 : 1) * spread * 29 + 'vh');
+      put(el, 'rotate', (i % 2 ? 1 : -1) * spread * 35 + 'deg');
     });
     previous = p;
   }
@@ -483,13 +495,13 @@ function animateCover(now) {
   const scale = 1 + (centerSize - 1) * move + (closeSize - centerSize) * dive * dive;
   const tilt = (-8 + mx * 8 + idle * 2) * (1 - move) + (-13 + 13 * smooth(0.38, 0.69, p)) * focus;
   const cy = centerY * move + (1 - move) * (my * 12 + idle * 4);
-  canvas.style.transform = 'translateY(' + cy + 'px) rotate(' + tilt + 'deg) scale(' + scale + ')';
-  flare.style.visibility = opening < 0.94 ? 'hidden' : '';
+  put(canvas, 'transform', 'translateY(' + cy + 'px) rotate(' + tilt + 'deg) scale(' + scale + ')');
+  put(flare, 'visibility', opening < 0.94 ? 'hidden' : '');
   if (!dragging && p < 0.4) {
     places.forEach(({ el }, i) => {
       const depth = [29, 24, 21, 32][i];
-      el.style.setProperty('--rx', (paused ? 0 : mx * depth) + 'px');
-      el.style.setProperty('--ry', (paused ? 0 : my * depth) + 'px');
+      put(el, '--rx', (paused ? 0 : mx * depth) + 'px');
+      put(el, '--ry', (paused ? 0 : my * depth) + 'px');
     });
   }
   if (!paused && p < 0.44) requestTick();
@@ -503,7 +515,14 @@ cover.onpointerleave = () => {
   px = py = 0;
 };
 window.addEventListener('scroll', requestTick, { passive: true });
-window.addEventListener('resize', measure);
+// Phone toolbars resize the viewport while scrolling; the cover is sized in lvh, so only width changes matter there.
+const touch = matchMedia('(pointer: coarse)');
+let measuredWidth = innerWidth;
+window.addEventListener('resize', () => {
+  if (touch.matches && innerWidth === measuredWidth) return;
+  measuredWidth = innerWidth;
+  measure();
+});
 document.fonts.ready.then(measure);
 document.addEventListener('visibilitychange', requestTick);
 new IntersectionObserver(([entry]) => {
@@ -514,9 +533,13 @@ measure();
 const priority = [71, 36, 49, 60, 54, 24, 12, 0];
 for (const i of new Set([...priority, ...Array.from({ length: 73 }, (_, n) => 72 - n)])) {
   const image = new Image();
-  image.decoding = 'async';
-  image.onload = requestTick;
   image.src = readFrame(i);
+  // Decode ahead of time so drawing a new angle never decodes on the main thread mid-scroll.
+  const ready = () => {
+    image.ready = true;
+    requestTick();
+  };
+  image.decode().then(ready, () => image.naturalWidth && ready());
   reels[i] = image;
 }
 

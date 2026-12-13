@@ -276,7 +276,8 @@ footer a:hover .icon,
   display: none;
 }
 .cover {
-  height: max(100svh, 680px, 54vw);
+  height: max(100vh, 680px, 54vw);
+  height: max(100lvh, 680px, 54vw);
   position: relative;
   overflow: clip;
   isolation: isolate;
@@ -901,7 +902,8 @@ dialog .controls {
 }
 @media (min-width: 761px) and (max-aspect-ratio: 6/5) {
   .cover {
-    height: clamp(780px, 100svh, 113vw);
+    height: clamp(780px, 100vh, 113vw);
+    height: clamp(780px, 100lvh, 113vw);
   }
   .place:nth-child(1) {
     --w: 24vw;
@@ -1006,7 +1008,8 @@ dialog .controls {
     transform: translate(-50%, 0);
   }
   .cover {
-    height: max(740px, 100svh, 143vw);
+    height: max(740px, 100vh, 143vw);
+    height: max(740px, 100lvh, 143vw);
   }
   .intro {
     top: 49%;
@@ -1148,10 +1151,12 @@ dialog .controls {
 .sequence::after {
   content: '';
   display: block;
-  height: 144svh;
+  height: 144vh;
+  height: 144lvh;
 }
 .sequence {
-  margin-bottom: -100svh;
+  margin-bottom: -100vh;
+  margin-bottom: -100lvh;
   position: relative;
   z-index: 3;
   pointer-events: none;
