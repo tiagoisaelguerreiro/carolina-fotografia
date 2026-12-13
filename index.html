@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f4ec">
+  <title>Carolina Fotografia · Mais que fotos, são histórias.</title>
+  <meta name="description" content="Fotografia documental de pessoas, festas e encontros. Conhece o portfólio da Carolina e conta-me o que queres guardar em fotografia.">
+  <link rel="icon" href="assets/icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+    <symbol id="heart" viewBox="0 0 90 80">
+      <path d="M41 69C24 56 1 36 6 16 11-2 34 8 41 35 44 17 70-6 81 8 96 28 57 60 41 73 35 65 21 55 15 44"/>
+    </symbol>
+    <symbol id="rays" viewBox="0 0 64 58">
+      <path d="M7 29Q6 14 9 5M21 36Q30 19 41 10M32 51Q43 44 59 42"/>
+    </symbol>
+    <symbol id="line" viewBox="0 0 400 36" preserveAspectRatio="none">
+      <path d="M5 24C91 6 233-3 384 12 292 9 117 17 45 30 157 14 315 14 396 23"/>
+    </symbol>
+  </svg>
+  <header id="inicio">
+    <a class="brand" href="#inicio" aria-label="Carolina Fotografia, início">Carolina<span>Fotografia</span></a>
+    <nav id="menu" aria-label="Navegação principal">
+      <a href="#inicio" aria-current="page">Início</a>
+      <a href="#portfolio">Portfólio</a>
+      <a href="#sobre">Sobre mim</a>
+    </nav>
+    <div class="top-actions"><button class="motion" aria-label="Pausar animações" title="Pausar animações"><span></span><span></span><span></span><span></span></button><a href="#contacto" class="pill contact-link">Vamos falar <svg class="icon diagonal"><use href="#arrow"/></svg></a></div>
+    <button class="menu-button" aria-label="Menu" aria-controls="menu" aria-expanded="false"><span></span><span></span></button>
+  </header>
+
+  <main>
+    <div class="sequence"><section class="cover" aria-labelledby="headline">
+      <div class="table">
+        <div class="intro">
+          <button type="button" class="camera" aria-label="Baralhar fotografias" title="Baralhar fotografias">
+            <canvas width="960" height="800" aria-hidden="true"></canvas><svg class="ink flare" viewBox="0 0 64 58" aria-hidden="true"><use href="#rays"/></svg>
+          </button>
+          <h1 id="headline"><span>Mais que fotos,</span> <em>são <span class="marked">histórias.<svg class="ink underline" preserveAspectRatio="none" viewBox="0 0 400 36"><use href="#line"/></svg></span></em></h1>
+          <a class="pill primary" href="#portfolio">Ver portfólio <svg class="icon down"><use href="#arrow"/></svg></a>
+        </div>
+        <div class="print-layer" aria-label="Fotografias em destaque"></div>
+        <div class="drag-note" aria-hidden="true">
+          <svg viewBox="0 0 120 62"><path d="M117 36C83 51 69 11 89 9 109 7 85 77 8 37M14 53L6 36 26 33"/></svg>
+          <span>arrasta as fotos</span>
+        </div>
+        <div class="exposure"></div>
+      </div>
+      <div class="finder" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <a class="skip" href="#portfolio">Ver portfólio <svg class="icon down"><use href="#arrow"/></svg></a>
+    </section></div>
+
+    <section id="portfolio" class="archive" aria-labelledby="archive-title">
+      <div class="section-head reveal">
+        <h2 id="archive-title">Portfólio<em>.</em></h2>
+        <div class="switch" aria-label="Vista do portfólio" role="group">
+          <button aria-pressed="true" data-view="roll"><svg class="icon" viewBox="0 0 24 24"><path d="M5 5h14v14H5zM1 6v12M23 6v12"/></svg>Rolo</button>
+          <button aria-pressed="false" data-view="grid"><svg class="icon" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Grelha</button>
+        </div>
+      </div>
+      <div class="roll reveal" role="region" aria-label="Rolo de fotografias" tabindex="0">
+        <div class="film"><div class="track"></div></div>
+        <div class="controls">
+          <button class="circle prev" aria-label="Fotografia anterior"><svg class="icon back"><use href="#arrow"/></svg></button>
+          <div class="legend" aria-live="polite" aria-atomic="true"></div>
+          <button class="circle next" aria-label="Fotografia seguinte"><svg class="icon"><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+      <div class="grid" hidden></div>
+    </section>
+    <section id="sobre" class="about" aria-labelledby="about-title">
+      <div class="stack reveal"></div>
+      <div class="bio reveal">
+        <p class="label">Sobre mim</p>
+        <h2 id="about-title">Olá, sou a <em>Carolina.</em></h2>
+        <p>Gosto daquela fotografia em que alguém já se está a rir e outra pessoa ainda nem percebeu que havia uma câmara.</p>
+        <p>É por isso que levo a máquina para o meio da festa. Entre um brinde e uma conversa na cozinha, fotografo os pequenos gestos que fazem de um grupo de amigos uma segunda família.</p>
+        <a href="#contacto" class="text-link">Conta-me a tua ideia <svg class="icon diagonal"><use href="#arrow"/></svg></a>
+      </div>
+    </section>
+    <section id="contacto" class="contact reveal" aria-labelledby="contact-title">
+      <svg class="ink heart" viewBox="0 0 90 80" aria-hidden="true"><use href="#heart"/></svg>
+      <h2 id="contact-title">Vamos contar<br><em>a tua <span class="marked">história?<svg class="ink underline" preserveAspectRatio="none" viewBox="0 0 400 36"><use href="#line"/></svg></span></em></h2>
+      <div class="address">
+        <a class="text-link" href="mailto:carolina@example.com">carolina@example.com <svg class="icon diagonal"><use href="#arrow"/></svg></a>
+        <button class="circle copy" aria-label="Copiar e-mail" title="Copiar e-mail"><svg class="icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></svg></button>
+        <span class="status" role="status"></span>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <span>© 2026 Carolina Fotografia</span>
+    <a href="#inicio">Voltar ao topo <svg class="icon up"><use href="#arrow"/></svg></a>
+  </footer>
+  <dialog aria-label="Fotografia ampliada">
+    <button class="circle close" aria-label="Fechar"><svg class="icon"><use href="#cross"/></svg></button>
+    <button class="circle autoplay" aria-label="Iniciar apresentação" title="Iniciar apresentação">
+      <svg class="icon" viewBox="0 0 24 24"><path class="start" d="M7 4L20 12 7 20Z"/><path class="pause" d="M8 5V19M16 5V19"/></svg>
+    </button>
+    <span class="progress"></span>
+    <div class="viewer"></div>
+    <div class="controls">
+      <button class="circle prev" aria-label="Fotografia anterior"><svg class="icon back"><use href="#arrow"/></svg></button>
+      <div class="legend" aria-live="polite" aria-atomic="true"></div>
+      <button class="circle next" aria-label="Fotografia seguinte"><svg class="icon"><use href="#arrow"/></svg></button>
+    </div>
+  </dialog>
+</body>
+</html>
