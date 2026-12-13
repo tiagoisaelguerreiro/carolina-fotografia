@@ -511,11 +511,19 @@ function createRenderer() {
       gl_Position = vec4(s.x / view.x * 2.0 - 1.0, 1.0 - s.y / view.y * 2.0, 0.0, 1.0);
     }`,
     `in vec2 f;
-    uniform sampler2D a0, a1;
+    uniform sampler2D a0, a1, flow;
     uniform vec4 r0, r1, tint;
+    uniform vec2 tile;
     uniform float t, spread;
-    uniform bool shadow;
+    uniform bool shadow, moving;
     out vec4 o;
+    // Where each point of render i goes in render i+1 (the motion atlas: one 240 x 200 tile per pair of
+    // neighbouring renders, half-pixel steps around 128).
+    vec2 motion(vec2 p) {
+      vec2 q = clamp(p * 0.25, vec2(0.5), vec2(239.5, 199.5));
+      vec2 v = textureLod(flow, (tile + q) / vec2(1920.0, 1801.0), 0.0).rg;
+      return (v * 255.0 - 128.0) * 0.5;
+    }
     // Near full size and when enlarged, renders are resampled with a Catmull-Rom cubic (nine bilinear
     // taps), the sharp filter browsers use for scaled images. Shrunk further, each screen pixel averages
     // its whole footprint from a fine mip level: crisp, without the shimmer of plain sampling.
@@ -548,8 +556,8 @@ function createRenderer() {
           c += textureLod(s, uv + sx * ((float(i) + 0.5) / 4.0 - 0.5) + sy * ((float(j) + 0.5) / 4.0 - 0.5), lod);
       return c / 16.0;
     }
-    vec4 take(sampler2D s, vec4 r) {
-      vec2 uv = (f - r.xy) / r.zw;
+    vec4 take(sampler2D s, vec4 r, vec2 p) {
+      vec2 uv = (p - r.xy) / r.zw;
       vec2 dx = dFdx(uv), dy = dFdy(uv);
       vec2 k = step(vec2(0.0), uv) * step(uv, vec2(1.0));
       vec4 c;
@@ -563,13 +571,25 @@ function createRenderer() {
       return c * k.x * k.y;
     }
     void main() {
-      // A camera at rest shows one exact render; only in between are two of them sampled.
+      // A camera at rest shows one exact render. In between, both neighbouring renders are moved part of
+      // the way along the motion between them and then blended, so the camera turns instead of dissolving.
       vec4 c;
-      if (t <= 0.0) c = take(a0, r0);
-      else if (t >= 1.0) c = take(a1, r1);
-      else c = mix(take(a0, r0), take(a1, r1), t);
+      if (t <= 0.0) c = take(a0, r0, f);
+      else if (t >= 1.0) c = take(a1, r1, f);
+      else {
+        vec2 d = moving ? motion(f) : vec2(0.0);
+        c = mix(take(a0, r0, f - t * d), take(a1, r1, f + (1.0 - t) * d), t);
+      }
       o = shadow ? tint * c.a : c;
     }`,
+  );
+
+  // Reads back the motion atlas's last row, a known pattern, to check its bytes arrived untouched.
+  const verify = program(
+    fill,
+    `uniform sampler2D src;
+    out vec4 o;
+    void main() { o = vec4(texelFetch(src, ivec2(int(gl_FragCoord.x), 1800), 0).rgb, 1.0); }`,
   );
 
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -690,6 +710,12 @@ function createRenderer() {
     return [x, y, Math.max(a[0] + a[2], b[0] + b[2]) - x, Math.max(a[1] + a[3], b[1] + b[3]) - y];
   };
 
+  // Until the motion atlas arrives (or if it cannot be trusted), neighbouring renders are cross-faded.
+  let flowTex = null;
+  const noFlow = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, noFlow);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128]));
+
   let view = [1, 1],
     centre = [0, 0],
     unit = 1;
@@ -720,6 +746,37 @@ function createRenderer() {
       view = [width, height];
       centre = [left + cameraWidth / 2, top + cameraHeight / 2];
       unit = cameraWidth / 960;
+    },
+    motion(image) {
+      if (gl.isContextLost() || image.naturalWidth !== 1920 || image.naturalHeight !== 1801) return;
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE, image);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const check = texture(256, 1);
+      target(check, 256, 1);
+      gl.disable(gl.BLEND);
+      gl.useProgram(verify.prog);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform1i(verify.u.src, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const px = new Uint8Array(256 * 4);
+      gl.readPixels(0, 0, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.deleteTexture(check);
+      let exact = true;
+      for (let x = 0; x < 256; x++)
+        if (px[x * 4] !== x || px[x * 4 + 1] !== 255 - x || px[x * 4 + 2] !== (x * 7) % 256) exact = false;
+      if (exact) flowTex = tex;
+      else gl.deleteTexture(tex);
+      return exact;
     },
     // frame: fractional render index; the rest is the transform the canvas used to get from CSS.
     draw(frame, cy, tilt, scale, withShadow) {
@@ -757,6 +814,11 @@ function createRenderer() {
       gl.uniform1f(u.spread, api.spread);
       gl.uniform1i(u.a0, 0);
       gl.uniform1i(u.a1, 1);
+      gl.uniform1i(u.flow, 2);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, flowTex || noFlow);
+      gl.uniform2f(u.tile, (i0 % 8) * 240, Math.floor(i0 / 8) * 200);
+      const moving = !!flowTex && i1 === i0 + 1 && t > 0;
       const layer = (a, b, shift, shadow) => {
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, a.tex);
@@ -767,6 +829,8 @@ function createRenderer() {
         gl.uniform4fv(u.quad, union(a.rect, b.rect));
         gl.uniform2fv(u.shift, shift);
         gl.uniform1i(u.shadow, shadow ? 1 : 0);
+        // A blurred shadow cannot show a dissolve; only the camera itself follows the motion.
+        gl.uniform1i(u.moving, moving && !shadow ? 1 : 0);
         gl.uniform4fv(u.tint, [0x33 / 1275, 0x25 / 1275, 0x13 / 1275, 0.2]);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       };
@@ -834,7 +898,9 @@ function measure() {
 let lastNow = 0,
   shownP = null,
   shownFrame = null,
-  frameGoal = null;
+  frameGoal = NaN,
+  stillFor = 0,
+  frameOffset = 0;
 function animateCover(now) {
   raf = 0;
   if (!born) born = now;
@@ -892,15 +958,16 @@ function animateCover(now) {
   const idleAngle = paused ? 50 : 43 + idle * 10 + mx * 23;
   const angle = (1 - focus) * idleAngle + focus * (6 + 30 * smooth(0.42, 0.7, p));
   const frame = Math.max(0, Math.min(72, (1 - opening) * (71 - 35 * smooth(0, 0.8, t)) + opening * angle));
-  // While the angle moves, neighbouring renders are cross-faded; once it stops, the camera settles on
-  // the nearest render, so a camera at rest is always one exact Cycles frame.
-  if (shownFrame === null || Math.abs(frame - frameGoal) > 1e-4) shownFrame = frame;
-  else {
-    const exact = Math.round(frame);
-    shownFrame += (exact - shownFrame) * (1 - Math.exp(-dt / 0.07));
-    if (Math.abs(exact - shownFrame) < 0.004) shownFrame = exact;
-  }
+  // While the angle moves, the camera turns through the motion between neighbouring renders. Once it
+  // has been still for a moment it glides onto the nearest render, so a camera at rest is one exact
+  // Cycles frame; the glide eases in and out, so turning points of the sway never twitch.
+  stillFor = Math.abs(frame - frameGoal) < 1e-4 ? stillFor + dt : 0;
   frameGoal = frame;
+  const resting = stillFor > 0.15;
+  const aim = resting ? Math.round(frame) - frame : 0;
+  frameOffset += (aim - frameOffset) * (1 - Math.exp(-dt / 0.1));
+  if (Math.abs(aim - frameOffset) < 0.002) frameOffset = aim;
+  shownFrame = frame + frameOffset;
   const move = 1 - opening + opening * focus;
   const scale = 1 + (centerSize - 1) * move + (closeSize - centerSize) * dive * dive;
   const tilt = (-8 + mx * 8 + idle * 2) * (1 - move) + (-13 + 13 * smooth(0.38, 0.69, p)) * focus;
@@ -917,7 +984,7 @@ function animateCover(now) {
       put(el, '--ry', (paused ? 0 : my * depth) + 'px');
     });
   }
-  if ((!paused && p < 0.44) || shownFrame !== Math.round(shownFrame)) requestTick();
+  if ((!paused && p < 0.44) || frameOffset !== aim || (!resting && frame !== Math.round(frame))) requestTick();
 }
 cover.addEventListener('pointermove', (e) => {
   if (paused || dragging || e.pointerType !== 'mouse') return;
@@ -991,6 +1058,18 @@ for (const i of new Set([...priority, ...Array.from({ length: 73 }, (_, n) => 72
   const image = new Image();
   image.src = readFrame(i);
   prepare(image, i);
+}
+// Motion between neighbouring renders, measured offline: it lets the camera turn smoothly between them.
+if (renderer) {
+  const motionMap = new Image();
+  motionMap.fetchPriority = 'low';
+  motionMap.src = 'assets/camera/motion.webp';
+  motionMap
+    .decode()
+    .then(() => {
+      if (renderer?.motion(motionMap)) requestTick();
+    })
+    .catch(() => {});
 }
 
 // Optional local motion control, independent of OS-level preferences.
