@@ -63,9 +63,10 @@ body::after,
   inset: 0;
   pointer-events: none;
   z-index: 10;
-  background: url(assets/paper.svg);
+  /* grain.svg is paper.svg turned into black at the alpha that multiplying it gave: the same pixels,
+     without blending the whole screen against what lies beneath it on every frame. */
+  background: url(assets/grain.svg);
   opacity: 0.085;
-  mix-blend-mode: multiply;
 }
 a,
 button {
@@ -332,6 +333,33 @@ h1 em {
   position: absolute;
   inset: 0;
   pointer-events: none;
+}
+/* The offsets of a photograph change on every frame of a drag or of the mouse parallax; registered as
+   non-inherited, a change restyles that photograph alone, not everything inside it. */
+@property --dx {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --dy {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --rx {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --ry {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --s {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
 }
 .place {
   --dx: 0px;
@@ -1246,19 +1274,26 @@ dialog .controls {
 .travelling canvas {
   filter: none;
 }
-/* Everything the cover moves while scrolling gets its own compositor layer:
-   each scroll frame is then only recomposited by the GPU, never repainted. */
-.cover,
-.camera canvas,
-h1 > span,
-h1 em,
-.intro .primary,
-.drag-note,
+/* The WebGL camera covers the whole cover; its position and size come from the script. */
+.camera canvas.gl {
+  inset: auto;
+  filter: none;
+}
+/* What the cover moves while scrolling gets its own compositor layer, so a scroll frame is only
+   recomposited by the GPU. Text keeps sharing a layer on desktop, where it keeps subpixel smoothing. */
 .finder,
-.skip,
 .flare,
 .film {
   will-change: transform, opacity;
+}
+@media (pointer: coarse) {
+  h1 > span,
+  h1 em,
+  .intro .primary,
+  .drag-note,
+  .skip {
+    will-change: transform, opacity;
+  }
 }
 .flare {
   position: absolute;

@@ -409,25 +409,399 @@ function smooth(a, b, v) {
   const n = clamp((v - a) / (b - a));
   return n * n * (3 - 2 * n);
 }
-function displayFrame(id) {
-  const target = Math.max(0, Math.min(72, Math.round(id)));
-  let index = target;
+function nearestReady(id) {
+  const target = Math.max(0, Math.min(72, id));
   for (let d = 0; d < 73; d++) {
-    if (reels[target - d]) {
-      index = target - d;
-      break;
-    }
-    if (reels[target + d]) {
-      index = target + d;
-      break;
-    }
+    if (reels[target - d]) return target - d;
+    if (reels[target + d]) return target + d;
   }
-  if (lastFrame === index || !reels[index]) return;
+  return -1;
+}
+// 2D fallback: one exact render at a time, moved by a CSS transform.
+function displayFrame(id) {
+  const index = nearestReady(Math.round(id));
+  if (lastFrame === index || index < 0) return;
   const { source, x, y } = reels[index];
   ctx.clearRect(0, 0, 960, 800);
   ctx.drawImage(source, x, y);
   lastFrame = index;
 }
+
+// WebGL draws the turntable on the GPU at the screen's own resolution: the camera is sharp at every
+// size and scrolling never repaints it. Neighbouring renders are cross-faded, turning 73 steps of 1.5°
+// into a continuous rotation, and the drop shadow CSS used to draw is blurred on the GPU the same way
+// (0 6px 6px #33251333, in the camera's own coordinates). Without WebGL 2 the 2D canvas carries on.
+function createRenderer() {
+  if (!window.WebGL2RenderingContext || !window.createImageBitmap) return null;
+  const el = document.createElement('canvas');
+  const gl = el.getContext('webgl2', {
+    premultipliedAlpha: true,
+    antialias: false,
+    depth: false,
+    stencil: false,
+  });
+  if (!gl) return null;
+  el.className = 'gl';
+  el.setAttribute('aria-hidden', 'true');
+
+  function program(vertex, fragment) {
+    const prog = gl.createProgram();
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, vertex],
+      [gl.FRAGMENT_SHADER, fragment],
+    ]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, '#version 300 es\nprecision highp float;\n' + source);
+      gl.compileShader(shader);
+      gl.attachShader(prog, shader);
+    }
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    const u = {};
+    for (let i = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i--; ) {
+      const { name } = gl.getActiveUniform(prog, i);
+      u[name] = gl.getUniformLocation(prog, name);
+    }
+    return { prog, u };
+  }
+  const fill = 'layout(location = 0) in vec2 a;\nvoid main() { gl_Position = vec4(a * 2.0 - 1.0, 0.0, 1.0); }';
+  // Copies an uploaded render into a mipmapped texture, premultiplying it when the upload was not.
+  const prep = program(
+    fill,
+    `uniform sampler2D src;
+    uniform bool straight;
+    out vec4 o;
+    void main() {
+      vec4 c = texelFetch(src, ivec2(gl_FragCoord.xy), 0);
+      o = straight ? vec4(c.rgb * c.a, c.a) : c;
+    }`,
+  );
+  // One direction of a Gaussian blur of the alpha channel.
+  const blur = program(
+    fill,
+    `uniform sampler2D src;
+    uniform vec2 scale, offset, dir;
+    uniform float sigma;
+    uniform int radius;
+    out vec4 o;
+    void main() {
+      vec2 uv = gl_FragCoord.xy * scale + offset;
+      float sum = 0.0, total = 0.0;
+      for (int i = -radius; i <= radius; i++) {
+        float w = exp(-float(i * i) / (2.0 * sigma * sigma));
+        vec2 q = uv + dir * float(i);
+        vec2 k = step(vec2(0.0), q) * step(q, vec2(1.0));
+        sum += texture(src, q).a * k.x * k.y * w;
+        total += w;
+      }
+      o = vec4(0.0, 0.0, 0.0, sum / total);
+    }`,
+  );
+  // Places frame-space (960 x 800) rectangles exactly where the CSS transform used to put the canvas.
+  const paint = program(
+    `layout(location = 0) in vec2 a;
+    uniform vec4 quad;
+    uniform vec2 shift, origin, view;
+    uniform float unit;
+    uniform mat2 m;
+    out vec2 f;
+    void main() {
+      f = quad.xy + a * quad.zw;
+      vec2 s = origin + m * ((f - vec2(480.0, 400.0)) * unit + shift);
+      gl_Position = vec4(s.x / view.x * 2.0 - 1.0, 1.0 - s.y / view.y * 2.0, 0.0, 1.0);
+    }`,
+    `in vec2 f;
+    uniform sampler2D a0, a1;
+    uniform vec4 r0, r1, tint;
+    uniform float t, spread;
+    uniform bool shadow;
+    out vec4 o;
+    // Near full size and when enlarged, renders are resampled with a Catmull-Rom cubic (nine bilinear
+    // taps), the sharp filter browsers use for scaled images. Shrunk further, each screen pixel averages
+    // its whole footprint from a fine mip level: crisp, without the shimmer of plain sampling.
+    vec4 cubic(sampler2D s, vec2 uv, vec2 size) {
+      vec2 p = uv * size;
+      vec2 c1 = floor(p - 0.5) + 0.5;
+      vec2 f = p - c1;
+      vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+      vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+      vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+      vec2 w3 = f * f * (-0.5 + 0.5 * f);
+      vec2 w12 = w1 + w2;
+      vec2 t0 = (c1 - 1.0) / size, t3 = (c1 + 2.0) / size, t12 = (c1 + w2 / w12) / size;
+      vec4 r = (textureLod(s, vec2(t0.x, t0.y), 0.0) * w0.x + textureLod(s, vec2(t12.x, t0.y), 0.0) * w12.x
+        + textureLod(s, vec2(t3.x, t0.y), 0.0) * w3.x) * w0.y
+        + (textureLod(s, vec2(t0.x, t12.y), 0.0) * w0.x + textureLod(s, vec2(t12.x, t12.y), 0.0) * w12.x
+        + textureLod(s, vec2(t3.x, t12.y), 0.0) * w3.x) * w12.y
+        + (textureLod(s, vec2(t0.x, t3.y), 0.0) * w0.x + textureLod(s, vec2(t12.x, t3.y), 0.0) * w12.x
+        + textureLod(s, vec2(t3.x, t3.y), 0.0) * w3.x) * w3.y;
+      r = clamp(r, 0.0, 1.0);
+      return vec4(min(r.rgb, vec3(r.a)), r.a);
+    }
+    vec4 average(sampler2D s, vec2 uv, vec2 dx, vec2 dy, float fw) {
+      float span = spread * (fw - 1.0);
+      float lod = max(0.0, log2(max(span, 1.0)) - 2.0);
+      vec2 sx = dx * (span / fw), sy = dy * (span / fw);
+      vec4 c = vec4(0.0);
+      for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+          c += textureLod(s, uv + sx * ((float(i) + 0.5) / 4.0 - 0.5) + sy * ((float(j) + 0.5) / 4.0 - 0.5), lod);
+      return c / 16.0;
+    }
+    vec4 take(sampler2D s, vec4 r) {
+      vec2 uv = (f - r.xy) / r.zw;
+      vec2 dx = dFdx(uv), dy = dFdy(uv);
+      vec2 k = step(vec2(0.0), uv) * step(uv, vec2(1.0));
+      vec4 c;
+      if (shadow) c = texture(s, uv);
+      else {
+        float fw = max(length(dx * r.zw), length(dy * r.zw));
+        if (fw <= 1.5) c = cubic(s, uv, r.zw);
+        else if (fw >= 2.5) c = average(s, uv, dx, dy, fw);
+        else c = mix(cubic(s, uv, r.zw), average(s, uv, dx, dy, fw), fw - 1.5);
+      }
+      return c * k.x * k.y;
+    }
+    void main() {
+      // A camera at rest shows one exact render; only in between are two of them sampled.
+      vec4 c;
+      if (t <= 0.0) c = take(a0, r0);
+      else if (t >= 1.0) c = take(a1, r1);
+      else c = mix(take(a0, r0), take(a1, r1), t);
+      o = shadow ? tint * c.a : c;
+    }`,
+  );
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  const fbo = gl.createFramebuffer();
+  const raw = gl.createTexture();
+  function texture(w, h, levels = 1) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+  function target(tex, w, h) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.viewport(0, 0, w, h);
+  }
+  function rawUpload(source) {
+    gl.bindTexture(gl.TEXTURE_2D, raw);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  }
+
+  // Browsers differ on whether an uploaded ImageBitmap arrives premultiplied; ask once.
+  let straight = null;
+  const ready = createImageBitmap(new ImageData(new Uint8ClampedArray([255, 0, 0, 128]), 1, 1), {
+    premultiplyAlpha: 'premultiply',
+  }).then((probe) => {
+    rawUpload(probe);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, raw, 0);
+    const px = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    straight = px[0] > 192;
+  });
+
+  // The most recently used renders stay on the GPU; the rest wait as bitmaps.
+  const cache = new Map();
+  function entry(i) {
+    let e = cache.get(i);
+    if (e) {
+      cache.delete(i);
+      cache.set(i, e);
+      return e;
+    }
+    const { source, x, y } = reels[i];
+    const bitmap = !(source instanceof HTMLImageElement);
+    const w = bitmap ? source.width : source.naturalWidth,
+      h = bitmap ? source.height : source.naturalHeight;
+    rawUpload(source);
+    const tex = texture(w, h, Math.floor(Math.log2(Math.max(w, h))) + 1);
+    target(tex, w, h);
+    gl.disable(gl.BLEND);
+    gl.useProgram(prep.prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, raw);
+    gl.uniform1i(prep.u.src, 0);
+    gl.uniform1i(prep.u.straight, bitmap && straight ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    e = { tex, rect: [x, y, w, h], shadow: null, sigma: 0 };
+    cache.set(i, e);
+    if (cache.size > 12) {
+      const [oldest, old] = cache.entries().next().value;
+      gl.deleteTexture(old.tex);
+      if (old.shadow) gl.deleteTexture(old.shadow.tex);
+      cache.delete(oldest);
+    }
+    return e;
+  }
+  // The shadow of one render: its alpha blurred at a quarter of the resolution, which a blur this
+  // wide cannot tell apart from full resolution.
+  function shadowOf(e, sigma) {
+    if (e.shadow && e.sigma === sigma) return e.shadow;
+    if (e.shadow) gl.deleteTexture(e.shadow.tex);
+    const D = 4,
+      margin = Math.ceil(3 * sigma) + D;
+    const [x, y, w, h] = e.rect;
+    const sw = Math.ceil((w + 2 * margin) / D),
+      sh = Math.ceil((h + 2 * margin) / D);
+    const s = sigma / D;
+    const passes = [
+      [texture(sw, sh), e.tex, [D / w, D / h], [-margin / w, -margin / h], [D / w, 0]],
+      [texture(sw, sh), null, [1 / sw, 1 / sh], [0, 0], [0, 1 / sh]],
+    ];
+    passes[1][1] = passes[0][0];
+    gl.disable(gl.BLEND);
+    gl.useProgram(blur.prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(blur.u.src, 0);
+    gl.uniform1f(blur.u.sigma, s);
+    gl.uniform1i(blur.u.radius, Math.min(96, Math.ceil(3 * s)));
+    for (const [out, src, scale, offset, dir] of passes) {
+      target(out, sw, sh);
+      gl.bindTexture(gl.TEXTURE_2D, src);
+      gl.uniform2fv(blur.u.scale, scale);
+      gl.uniform2fv(blur.u.offset, offset);
+      gl.uniform2fv(blur.u.dir, dir);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    gl.deleteTexture(passes[0][0]);
+    e.shadow = { tex: passes[1][0], rect: [x - margin, y - margin, sw * D, sh * D] };
+    e.sigma = sigma;
+    return e.shadow;
+  }
+  const union = (a, b) => {
+    const x = Math.min(a[0], b[0]),
+      y = Math.min(a[1], b[1]);
+    return [x, y, Math.max(a[0] + a[2], b[0] + b[2]) - x, Math.max(a[1] + a[3], b[1] + b[3]) - y];
+  };
+
+  let view = [1, 1],
+    centre = [0, 0],
+    unit = 1;
+  const api = {
+    el,
+    ready,
+    spread: 0.6,
+    layout(left, top, width, height, cameraWidth, cameraHeight) {
+      const place = () =>
+        Object.assign(el.style, {
+          left: -left + 'px',
+          top: -top + 'px',
+          width: width + 'px',
+          height: height + 'px',
+        });
+      place();
+      // Snap the canvas to whole device pixels: at a fractional position the browser would resample
+      // all of it, softening the camera by up to half a pixel.
+      const dpr = devicePixelRatio || 1,
+        at = el.getBoundingClientRect();
+      left += (at.left * dpr - Math.round(at.left * dpr)) / dpr;
+      top += (at.top * dpr - Math.round(at.top * dpr)) / dpr;
+      place();
+      const max = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
+      const k = Math.min(devicePixelRatio || 1, 3, max / width, max / height);
+      el.width = Math.round(width * k);
+      el.height = Math.round(height * k);
+      view = [width, height];
+      centre = [left + cameraWidth / 2, top + cameraHeight / 2];
+      unit = cameraWidth / 960;
+    },
+    // frame: fractional render index; the rest is the transform the canvas used to get from CSS.
+    draw(frame, cy, tilt, scale, withShadow) {
+      if (straight === null || gl.isContextLost()) return false;
+      let i0 = Math.floor(frame),
+        i1 = Math.min(72, i0 + 1),
+        t = frame - i0;
+      if (!reels[i0] || !reels[i1] || t < 0.002) {
+        i0 = i1 = nearestReady(Math.round(frame));
+        t = 0;
+      }
+      if (i0 < 0) return false;
+      const e0 = entry(i0),
+        e1 = i1 === i0 ? e0 : entry(i1);
+      const sigma = 3 / unit;
+      const s0 = withShadow && shadowOf(e0, sigma),
+        s1 = withShadow && (e1 === e0 ? s0 : shadowOf(e1, sigma));
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      const { u } = paint;
+      gl.useProgram(paint.prog);
+      const r = (tilt * Math.PI) / 180,
+        cos = Math.cos(r) * scale,
+        sin = Math.sin(r) * scale;
+      gl.uniformMatrix2fv(u.m, false, [cos, sin, -sin, cos]);
+      gl.uniform2f(u.origin, centre[0], centre[1] + cy);
+      gl.uniform2fv(u.view, view);
+      gl.uniform1f(u.unit, unit);
+      gl.uniform1f(u.t, t);
+      gl.uniform1f(u.spread, api.spread);
+      gl.uniform1i(u.a0, 0);
+      gl.uniform1i(u.a1, 1);
+      const layer = (a, b, shift, shadow) => {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, a.tex);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, b.tex);
+        gl.uniform4fv(u.r0, a.rect);
+        gl.uniform4fv(u.r1, b.rect);
+        gl.uniform4fv(u.quad, union(a.rect, b.rect));
+        gl.uniform2fv(u.shift, shift);
+        gl.uniform1i(u.shadow, shadow ? 1 : 0);
+        gl.uniform4fv(u.tint, [0x33 / 1275, 0x25 / 1275, 0x13 / 1275, 0.2]);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      };
+      if (withShadow) layer(s0, s1, [0, 6], true);
+      layer(e0, e1, [0, 0], false);
+      return true;
+    },
+  };
+  return api;
+}
+let renderer = null;
+try {
+  renderer = createRenderer();
+} catch (error) {
+  console.warn('WebGL camera unavailable, using 2D canvas', error);
+}
+if (renderer) {
+  camera.prepend(renderer.el);
+  renderer.el.addEventListener('webglcontextlost', () => {
+    renderer.el.remove();
+    renderer = null;
+    canvas.hidden = false;
+    lastFrame = -1;
+    previous = -1;
+    requestTick();
+  });
+  renderer.ready.then(() => {
+    if (!renderer) return;
+    canvas.hidden = true;
+    renderer.ready = null;
+    previous = -1;
+    requestTick();
+  });
+}
+
 function requestTick() {
   if (!raf) raf = requestAnimationFrame(animateCover);
 }
@@ -445,14 +819,35 @@ function measure() {
     (table.offsetTop + intro.offsetTop - intro.offsetHeight / 2 + camera.offsetTop + camera.offsetHeight / 2);
   centerSize = Math.min(innerWidth * 0.88, h * 0.84) / camera.offsetWidth;
   closeSize = (Math.max(innerWidth, h) * 2.65) / camera.offsetWidth;
+  if (renderer) {
+    // The WebGL canvas covers the whole cover (2px spare on each side), positioned from the camera.
+    const box = cover.getBoundingClientRect(),
+      from = intro.getBoundingClientRect(),
+      style = getComputedStyle(camera);
+    const left = from.left - box.left + camera.offsetLeft + 2,
+      top = from.top - box.top + camera.offsetTop + 2;
+    renderer.layout(left, top, box.width + 4, cover.offsetHeight + 4, parseFloat(style.width), parseFloat(style.height));
+  }
   previous = -1;
   requestTick();
 }
+let lastNow = 0,
+  shownP = null,
+  shownFrame = null,
+  frameGoal = null;
 function animateCover(now) {
   raf = 0;
   if (!born) born = now;
   const t = (now - born) / 1000;
-  const p = paused ? 0 : clamp((scrollY - headroom) / journey);
+  // Seconds since the previous tick; after a pause the first tick counts as one frame.
+  const dt = now - lastNow > 100 ? 1 / 60 : (now - lastNow) / 1000;
+  lastNow = now;
+  // The cover glides after the scroll position: a mouse wheel moves the page in notches and a finger
+  // in uneven steps, but the animation itself moves continuously.
+  const target = paused ? 0 : clamp((scrollY - headroom) / journey);
+  shownP = shownP === null || paused ? target : shownP + (target - shownP) * (1 - Math.exp(-dt / 0.1));
+  if (Math.abs(target - shownP) < 0.0003) shownP = target;
+  const p = shownP;
   const opening = paused || scrollY > headroom + 4 ? 1 : smooth(0.35, 1.58, t);
   const focus = smooth(0.04, 0.44, p);
   const dive = smooth(0.59, 0.91, p);
@@ -487,18 +882,33 @@ function animateCover(now) {
     });
     previous = p;
   }
+  if (p !== target) requestTick();
   if (gone || !visible || document.hidden) return;
-  mx += (px - mx) * 0.078;
-  my += (py - my) * 0.078;
+  // The same easing per second at any refresh rate (it was 0.078 per frame at 60 Hz).
+  const follow = 1 - Math.pow(1 - 0.078, dt * 60);
+  mx += (px - mx) * follow;
+  my += (py - my) * follow;
   const idle = paused ? 0 : Math.sin(t * 1.12);
   const idleAngle = paused ? 50 : 43 + idle * 10 + mx * 23;
   const angle = (1 - focus) * idleAngle + focus * (6 + 30 * smooth(0.42, 0.7, p));
-  displayFrame((1 - opening) * (71 - 35 * smooth(0, 0.8, t)) + opening * angle);
+  const frame = Math.max(0, Math.min(72, (1 - opening) * (71 - 35 * smooth(0, 0.8, t)) + opening * angle));
+  // While the angle moves, neighbouring renders are cross-faded; once it stops, the camera settles on
+  // the nearest render, so a camera at rest is always one exact Cycles frame.
+  if (shownFrame === null || Math.abs(frame - frameGoal) > 1e-4) shownFrame = frame;
+  else {
+    const exact = Math.round(frame);
+    shownFrame += (exact - shownFrame) * (1 - Math.exp(-dt / 0.07));
+    if (Math.abs(exact - shownFrame) < 0.004) shownFrame = exact;
+  }
+  frameGoal = frame;
   const move = 1 - opening + opening * focus;
   const scale = 1 + (centerSize - 1) * move + (closeSize - centerSize) * dive * dive;
   const tilt = (-8 + mx * 8 + idle * 2) * (1 - move) + (-13 + 13 * smooth(0.38, 0.69, p)) * focus;
   const cy = centerY * move + (1 - move) * (my * 12 + idle * 4);
-  put(canvas, 'transform', 'translateY(' + cy + 'px) rotate(' + tilt + 'deg) scale(' + scale + ')');
+  if (!renderer?.draw(shownFrame, cy, tilt, scale, !flying)) {
+    displayFrame(shownFrame);
+    put(canvas, 'transform', 'translateY(' + cy + 'px) rotate(' + tilt + 'deg) scale(' + scale + ')');
+  }
   put(flare, 'visibility', opening < 0.94 ? 'hidden' : '');
   if (!dragging && p < 0.4) {
     places.forEach(({ el }, i) => {
@@ -507,7 +917,7 @@ function animateCover(now) {
       put(el, '--ry', (paused ? 0 : my * depth) + 'px');
     });
   }
-  if (!paused && p < 0.44) requestTick();
+  if ((!paused && p < 0.44) || shownFrame !== Math.round(shownFrame)) requestTick();
 }
 cover.addEventListener('pointermove', (e) => {
   if (paused || dragging || e.pointerType !== 'mouse') return;
@@ -571,7 +981,7 @@ async function prepare(image, i) {
   if (window.createImageBitmap)
     try {
       const [x, y, w, h] = bounds(image);
-      frame = { source: await createImageBitmap(image, x, y, w, h), x, y };
+      frame = { source: await createImageBitmap(image, x, y, w, h, { premultiplyAlpha: 'premultiply' }), x, y };
     } catch {}
   reels[i] = frame;
   requestTick();
