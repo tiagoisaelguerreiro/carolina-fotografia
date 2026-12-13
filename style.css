@@ -33,6 +33,11 @@
   --curve: cubic-bezier(0.65, 0, 0.2, 1);
   --gutter: 5.2vw;
   --header: clamp(94px, 13svh, 148px);
+  /* Paper that continues below the visible screen: iOS Safari draws the page behind its see-through toolbar. */
+  --skirt: 180px;
+}
+html.still {
+  --skirt: 0px;
 }
 * {
   box-sizing: border-box;
@@ -276,15 +281,15 @@ footer a:hover .icon,
   display: none;
 }
 .cover {
-  height: max(100vh, 680px, 54vw);
-  height: max(100lvh, 680px, 54vw);
+  height: calc(max(100vh, 680px, 54vw) + var(--skirt));
+  height: calc(max(100lvh, 680px, 54vw) + var(--skirt));
   position: relative;
   overflow: clip;
   isolation: isolate;
 }
 .table {
   position: absolute;
-  inset: var(--header) 0 0;
+  inset: var(--header) 0 var(--skirt);
 }
 .intro {
   position: absolute;
@@ -902,8 +907,8 @@ dialog .controls {
 }
 @media (min-width: 761px) and (max-aspect-ratio: 6/5) {
   .cover {
-    height: clamp(780px, 100vh, 113vw);
-    height: clamp(780px, 100lvh, 113vw);
+    height: calc(clamp(780px, 100vh, 113vw) + var(--skirt));
+    height: calc(clamp(780px, 100lvh, 113vw) + var(--skirt));
   }
   .place:nth-child(1) {
     --w: 24vw;
@@ -1008,8 +1013,8 @@ dialog .controls {
     transform: translate(-50%, 0);
   }
   .cover {
-    height: max(740px, 100vh, 143vw);
-    height: max(740px, 100lvh, 143vw);
+    height: calc(max(740px, 100vh, 143vw) + var(--skirt));
+    height: calc(max(740px, 100lvh, 143vw) + var(--skirt));
   }
   .intro {
     top: 49%;
@@ -1155,8 +1160,8 @@ dialog .controls {
   height: 144lvh;
 }
 .sequence {
-  margin-bottom: -100vh;
-  margin-bottom: -100lvh;
+  margin-bottom: calc(-100vh - var(--skirt));
+  margin-bottom: calc(-100lvh - var(--skirt));
   position: relative;
   z-index: 3;
   pointer-events: none;
@@ -1241,6 +1246,20 @@ dialog .controls {
 .travelling canvas {
   filter: none;
 }
+/* Everything the cover moves while scrolling gets its own compositor layer:
+   each scroll frame is then only recomposited by the GPU, never repainted. */
+.cover,
+.camera canvas,
+h1 > span,
+h1 em,
+.intro .primary,
+.drag-note,
+.finder,
+.skip,
+.flare,
+.film {
+  will-change: transform, opacity;
+}
 .flare {
   position: absolute;
   top: -4%;
@@ -1265,7 +1284,8 @@ dialog .controls {
 }
 .finder {
   position: absolute;
-  inset: 9% 9%;
+  --inset: 0.09;
+  inset: calc((100% - var(--skirt)) * var(--inset)) 9% calc((100% - var(--skirt)) * var(--inset) + var(--skirt));
   opacity: 0;
   pointer-events: none;
   z-index: 7;
@@ -1293,7 +1313,7 @@ dialog .controls {
 }
 .skip {
   position: absolute;
-  bottom: 6%;
+  bottom: calc((100% - var(--skirt)) * 0.06 + var(--skirt));
   left: 50%;
   transform: translateX(-50%);
   z-index: 8;
@@ -1442,7 +1462,9 @@ dialog .controls {
     margin: 0 auto 2px;
   }
   .finder {
-    inset: 16% 6%;
+    --inset: 0.16;
+    left: 6%;
+    right: 6%;
   }
 }
 @media (max-width: 404px) {

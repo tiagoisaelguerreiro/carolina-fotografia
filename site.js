@@ -413,26 +413,29 @@ function displayFrame(id) {
   const target = Math.max(0, Math.min(72, Math.round(id)));
   let index = target;
   for (let d = 0; d < 73; d++) {
-    if (reels[target - d]?.ready) {
+    if (reels[target - d]) {
       index = target - d;
       break;
     }
-    if (reels[target + d]?.ready) {
+    if (reels[target + d]) {
       index = target + d;
       break;
     }
   }
-  if (lastFrame === index || !reels[index]?.ready) return;
+  if (lastFrame === index || !reels[index]) return;
+  const { source, x, y } = reels[index];
   ctx.clearRect(0, 0, 960, 800);
-  ctx.drawImage(reels[index], 0, 0);
+  ctx.drawImage(source, x, y);
   lastFrame = index;
 }
 function requestTick() {
   if (!raf) raf = requestAnimationFrame(animateCover);
 }
 function measure() {
-  const view = cover.offsetHeight;
-  const h = parseFloat(getComputedStyle($('.sequence')).marginBottom) * -1 || innerHeight;
+  // The skirt is paper below the visible screen; the animation is laid out on the screen itself.
+  const skirt = parseFloat(getComputedStyle(cover).getPropertyValue('--skirt')) || 0;
+  const view = cover.offsetHeight - skirt;
+  const h = parseFloat(getComputedStyle($('.sequence')).marginBottom) * -1 - skirt || innerHeight;
   headroom = Math.max(0, view - h);
   cover.style.setProperty('--overflow', headroom + 'px');
   journey = Math.max(1, archive.offsetTop - headroom);
@@ -530,17 +533,54 @@ new IntersectionObserver(([entry]) => {
   requestTick();
 }).observe(cover);
 measure();
+// Each angle is kept as a decoded bitmap cropped to the camera itself, so a new angle is a plain copy:
+// nothing is decoded mid-scroll, and the transparent margins (about 40% of each frame) take no memory.
+const probe = document.createElement('canvas');
+probe.width = 240;
+probe.height = 200;
+const probeCtx = probe.getContext('2d', { willReadFrequently: true });
+function bounds(image) {
+  probeCtx.clearRect(0, 0, 240, 200);
+  probeCtx.drawImage(image, 0, 0, 240, 200);
+  const { data } = probeCtx.getImageData(0, 0, 240, 200);
+  let x0 = 240,
+    y0 = 200,
+    x1 = -1,
+    y1 = -1;
+  for (let y = 0; y < 200; y++)
+    for (let x = 0; x < 240; x++)
+      if (data[(y * 240 + x) * 4 + 3]) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+  if (x1 < 0) return [0, 0, 960, 800];
+  // A probe cell covers 4 canvas pixels; two cells of margin keep faint edge pixels.
+  const left = Math.max(0, x0 - 2) * 4,
+    top = Math.max(0, y0 - 2) * 4;
+  return [left, top, Math.min(240, x1 + 3) * 4 - left, Math.min(200, y1 + 3) * 4 - top];
+}
+async function prepare(image, i) {
+  try {
+    await image.decode();
+  } catch {
+    if (!image.naturalWidth) return;
+  }
+  let frame = { source: image, x: 0, y: 0 };
+  if (window.createImageBitmap)
+    try {
+      const [x, y, w, h] = bounds(image);
+      frame = { source: await createImageBitmap(image, x, y, w, h), x, y };
+    } catch {}
+  reels[i] = frame;
+  requestTick();
+}
 const priority = [71, 36, 49, 60, 54, 24, 12, 0];
 for (const i of new Set([...priority, ...Array.from({ length: 73 }, (_, n) => 72 - n)])) {
   const image = new Image();
   image.src = readFrame(i);
-  // Decode ahead of time so drawing a new angle never decodes on the main thread mid-scroll.
-  const ready = () => {
-    image.ready = true;
-    requestTick();
-  };
-  image.decode().then(ready, () => image.naturalWidth && ready());
-  reels[i] = image;
+  prepare(image, i);
 }
 
 // Optional local motion control, independent of OS-level preferences.
